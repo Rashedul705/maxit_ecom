@@ -29,6 +29,7 @@ const JSON_PRODUCT_FILES = [
 ];
 
 const TECHSHOP_LOGO_RE = /(?:tech\s*shop|techsh[o0]p|bd\.com)/i;
+const RAW_GITHUB_BASE = 'https://raw.githubusercontent.com/Rashedul705/maxit_ecom/main/backend/uploads';
 const CONCURRENCY = 16;
 
 function ensureDirs() {
@@ -128,7 +129,7 @@ async function scanAndCleanUrl(url, idx) {
     }
 
     const minTopInFull = Math.min(...matches.map((m) => m.boxTopInFull));
-    const pad = Math.max(12, Math.round(h * 0.015));
+    const pad = Math.max(6, Math.round(h * 0.006));
     let cropY = Math.round(minTopInFull - pad);
     cropY = Math.max(Math.round(h * 0.72), Math.min(Math.round(h * 0.94), cropY));
 
@@ -145,7 +146,7 @@ async function scanAndCleanUrl(url, idx) {
     return {
       status: 'cropped',
       url,
-      localUrl: `/uploads/${outName}`,
+      localUrl: `${RAW_GITHUB_BASE}/${outName}`,
       w,
       h,
       cropY,
