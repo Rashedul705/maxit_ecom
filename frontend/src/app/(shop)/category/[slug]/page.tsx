@@ -62,7 +62,7 @@ export default async function CategoryPage({ params, searchParams }: CategoryPag
     inStock: search.inStock,
     sort: search.sort || 'newest',
     page,
-    limit: 50
+    limit: 51
   });
 
   const items = productsResponse.items || [];
