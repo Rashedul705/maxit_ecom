@@ -23,7 +23,7 @@ OCR_BIN = os.path.join(WORKSPACE, "scripts/ocr")
 PHONE_REGEX = re.compile(r'(\+?880\d{8,10}|01[3-9]\d{8}|09\d{8})')
 BANNER_KEYWORDS = [
     'efficiency', 'clean & green', 'installation', 'assured', 'reliable',
-    'nanopower', 'shebaloy', 'call now', 'reseller in bangladesh', 'hotline'
+    'nanopower', 'shebaloy', 'techshop', 'bd.com', 'call now', 'reseller in bangladesh', 'hotline'
 ]
 
 def download_remote_image(url, dest_path):
@@ -99,15 +99,27 @@ def clean_image(input_source, output_dest=None):
         w, h = im.size
         arr = np.array(im)
 
-        # 1. OCR text detection
+        # 1. OCR text detection (convert webp/non-standard extensions to temporary JPEG for Apple Vision OCR)
         ocr_lines = []
         out = ""
+        ocr_input_path = img_path
+        tmp_ocr_path = None
+        if os.path.splitext(img_path)[1].lower() not in ('.jpg', '.jpeg', '.png', '.bmp', '.tiff', '.tif', '.gif', '.heic'):
+            tmp_ocr_path = f"/tmp/clean_ocr_{os.getpid()}_{int(time.time() * 1000)}.jpg"
+            im.save(tmp_ocr_path, format='JPEG', quality=90)
+            ocr_input_path = tmp_ocr_path
         try:
-            out = subprocess.check_output([OCR_BIN, img_path], timeout=10).decode().strip()
+            out = subprocess.check_output([OCR_BIN, ocr_input_path], timeout=10).decode().strip()
             if out:
                 ocr_lines = out.split('\n')
         except Exception:
             pass
+        finally:
+            if tmp_ocr_path and os.path.exists(tmp_ocr_path):
+                try:
+                    os.remove(tmp_ocr_path)
+                except OSError:
+                    pass
 
         bottom_text_boxes = []
         other_text_boxes = []
@@ -123,7 +135,12 @@ def clean_image(input_source, output_dest=None):
                     top_y_px = int(h * (1.0 - (y_vision + h_vision)))
                     
                     is_phone = bool(PHONE_REGEX.search(text))
-                    is_competitor = 'nanopower' in text.lower() or 'shebaloy' in text.lower()
+                    is_competitor = (
+                        'nanopower' in text.lower()
+                        or 'shebaloy' in text.lower()
+                        or 'techshop' in text.lower()
+                        or 'bd.com' in text.lower()
+                    )
                     is_banner_text = any(k in text.lower() for k in BANNER_KEYWORDS)
 
                     if is_phone or is_competitor or is_banner_text:
