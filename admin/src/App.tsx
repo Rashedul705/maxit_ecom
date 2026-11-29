@@ -204,11 +204,21 @@ export function App() {
           setUser(null);
         }
       })
-      .catch(() => {
-        localStorage.removeItem('maxit_admin_token');
-        localStorage.removeItem('maxit_admin_user');
-        localStorage.removeItem('maxit_admin_tab');
-        setUser(null);
+      .catch((err) => {
+        const status = err?.status;
+        if (status === 401 || status === 403) {
+          localStorage.removeItem('maxit_admin_token');
+          localStorage.removeItem('maxit_admin_user');
+          localStorage.removeItem('maxit_admin_tab');
+          setUser(null);
+        } else if (storedUser) {
+          // Keep cached admin session on transient 429/5xx/network errors
+          try {
+            setUser(JSON.parse(storedUser));
+          } catch (_) {
+            setUser({ id: 'admin', name: 'Admin', email: 'admin@maxitshop.com', role: 'super_admin' });
+          }
+        }
       })
       .finally(() => {
         setCheckedAuth(true);

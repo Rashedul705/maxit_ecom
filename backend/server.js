@@ -28,6 +28,7 @@ const { successResponse } = require('./utils/response');
 const db = require('./services/dbStore');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 5002;
 const CLIENT_URL = process.env.CLIENT_URL || 'http://localhost:3000';
 const ADMIN_URL = process.env.ADMIN_URL || 'http://localhost:5173';
@@ -68,24 +69,63 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-token']
 }));
 
+function getClientIp(req) {
+  const cfIp = req.headers['cf-connecting-ip'];
+  const realIp = req.headers['x-real-ip'];
+  const fwd = req.headers['x-forwarded-for'];
+  const raw =
+    (typeof cfIp === 'string' && cfIp.trim()) ||
+    (typeof realIp === 'string' && realIp.trim()) ||
+    (typeof fwd === 'string' && fwd.split(',')[0].trim()) ||
+    req.ip ||
+    req.socket?.remoteAddress ||
+    '';
+  return String(raw).replace(/^::ffff:/, '').trim() || 'unknown';
+}
+
+function isPrivateOrLoopbackIp(ip) {
+  return (
+    !ip ||
+    ip === '127.0.0.1' ||
+    ip === '::1' ||
+    ip.startsWith('10.') ||
+    ip.startsWith('192.168.') ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(ip)
+  );
+}
+
+const PUBLIC_READ_PREFIXES = /^\/(categories|products|brands|banners|settings|pages|sellers|health)/;
+
 // Rate limiting — must be after CORS, before routes
 const globalLimiter = rateLimit({
   windowMs: 60 * 1000,       // 1 minute
-  max: 300,                   // 300 requests per minute per IP
+  max: 1500,                  // 1500 requests per minute per real client IP
   standardHeaders: true,
   legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => getClientIp(req),
   message: { success: false, message: 'Too many requests, please slow down.' },
   skip: (req) => {
-    if (req.path === '/upload/proxy-image') return true;
-    const ip = req.ip || req.connection?.remoteAddress || '';
-    return ip === '127.0.0.1' || ip === '::1' || ip.includes('127.0.0.1');
+    if (req.path === '/upload/proxy-image' || req.path === '/health') return true;
+    // Public catalog GET/HEAD reads (and Next.js SSR fetches) must never break storefront product/category rendering
+    if ((req.method === 'GET' || req.method === 'HEAD') && PUBLIC_READ_PREFIXES.test(req.path)) return true;
+    // Authenticated admin requests (other than login) bypass general public rate limit
+    if (req.path !== '/admin/login' && (req.headers['x-admin-token'] || req.headers['authorization']?.startsWith('Bearer '))) {
+      return true;
+    }
+    const hasProxyHeader = Boolean(req.headers['cf-connecting-ip'] || req.headers['x-real-ip'] || req.headers['x-forwarded-for']);
+    if (!hasProxyHeader && isPrivateOrLoopbackIp(getClientIp(req))) return true;
+    return false;
   }
 });
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,  // 15 minutes
-  max: 20,                    // 20 login attempts per 15 min
+  max: 30,                    // 30 failed login attempts per 15 min per real IP
+  skipSuccessfulRequests: true,
   standardHeaders: true,
   legacyHeaders: false,
+  validate: false,
+  keyGenerator: (req) => getClientIp(req),
   message: { success: false, message: 'Too many login attempts. Please try again in 15 minutes.' }
 });
 app.use('/api/v1/admin/login', loginLimiter);

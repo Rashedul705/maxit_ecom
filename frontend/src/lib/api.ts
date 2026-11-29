@@ -35,12 +35,27 @@ async function fetchJson<T>(url: string, options: RequestInit = {}): Promise<T> 
     'Content-Type': 'application/json',
     ...(options.headers || {})
   };
+  const method = (options.method || 'GET').toUpperCase();
+  const canRetry = method === 'GET' || method === 'HEAD';
 
-  const res = await fetch(url, {
+  const runFetch = () => fetch(url, {
     ...options,
     headers: defaultHeaders,
     cache: options.cache || 'no-store'
   });
+
+  let res: Response;
+  try {
+    res = await runFetch();
+    if (canRetry && (res.status === 429 || res.status >= 502)) {
+      await new Promise(resolve => setTimeout(resolve, 250));
+      res = await runFetch();
+    }
+  } catch (networkErr) {
+    if (!canRetry) throw networkErr;
+    await new Promise(resolve => setTimeout(resolve, 250));
+    res = await runFetch();
+  }
 
   const json = await res.json();
 

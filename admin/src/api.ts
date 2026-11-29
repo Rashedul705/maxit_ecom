@@ -40,10 +40,19 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     ...(options.headers || {})
   };
 
-  const res = await fetch(`${API_BASE}${endpoint}`, {
+  const method = (options.method || 'GET').toUpperCase();
+  const isRetryableMethod = method === 'GET' || method === 'HEAD';
+
+  const executeFetch = () => fetch(`${API_BASE}${endpoint}`, {
     ...options,
     headers
   });
+
+  let res = await executeFetch();
+  if (isRetryableMethod && (res.status === 429 || res.status >= 502)) {
+    await new Promise(resolve => setTimeout(resolve, 350));
+    res = await executeFetch();
+  }
 
   const rawText = await res.text();
   let json: any;
@@ -51,7 +60,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     json = JSON.parse(rawText);
   } catch {
     const preview = rawText.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
-    throw new Error(preview || `Server error (${res.status}: ${res.statusText})`);
+    const err = new Error(preview || `Server error (${res.status}: ${res.statusText})`);
+    (err as any).status = res.status;
+    throw err;
   }
 
   if (!res.ok || !json.success) {
@@ -62,7 +73,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
         window.dispatchEvent(new Event('admin-logout'));
       }
     }
-    throw new Error(json.message || `Request failed with status ${res.status}`);
+    const err = new Error(json.message || `Request failed with status ${res.status}`);
+    (err as any).status = res.status;
+    throw err;
   }
   return json.data as T;
 }
