@@ -1086,17 +1086,29 @@ const db = {
           filter.isNewItem = true;
         }
 
-        let sortObj = { _id: -1 };
-        if (sort === 'price-asc') sortObj = isSolarMotherCategory ? { solarPriority: 1, price: 1, _id: -1 } : { price: 1 };
-        else if (sort === 'price-desc') sortObj = isSolarMotherCategory ? { solarPriority: 1, price: -1, _id: -1 } : { price: -1 };
-        else if (sort === 'popular') sortObj = isSolarMotherCategory ? { solarPriority: 1, reviewCount: -1, rating: -1, _id: -1 } : { reviewCount: -1, rating: -1 };
-        else if (sort === 'rating') sortObj = isSolarMotherCategory ? { solarPriority: 1, rating: -1, reviewCount: -1, _id: -1 } : { rating: -1, reviewCount: -1 };
-        else if (sort === 'newest') sortObj = isSolarMotherCategory ? { solarPriority: 1, createdAt: -1, _id: -1 } : { createdAt: -1, _id: -1 };
-        else if (isSolarMotherCategory) sortObj = { solarPriority: 1, createdAt: -1, _id: -1 };
+        let sortObj = { stockPriority: 1, _id: -1 };
+        if (sort === 'price-asc') sortObj = isSolarMotherCategory ? { stockPriority: 1, solarPriority: 1, price: 1, _id: -1 } : { stockPriority: 1, price: 1, _id: -1 };
+        else if (sort === 'price-desc') sortObj = isSolarMotherCategory ? { stockPriority: 1, solarPriority: 1, price: -1, _id: -1 } : { stockPriority: 1, price: -1, _id: -1 };
+        else if (sort === 'popular') sortObj = isSolarMotherCategory ? { stockPriority: 1, solarPriority: 1, reviewCount: -1, rating: -1, _id: -1 } : { stockPriority: 1, reviewCount: -1, rating: -1, _id: -1 };
+        else if (sort === 'rating') sortObj = isSolarMotherCategory ? { stockPriority: 1, solarPriority: 1, rating: -1, reviewCount: -1, _id: -1 } : { stockPriority: 1, rating: -1, reviewCount: -1, _id: -1 };
+        else if (sort === 'newest') sortObj = isSolarMotherCategory ? { stockPriority: 1, solarPriority: 1, createdAt: -1, _id: -1 } : { stockPriority: 1, createdAt: -1, _id: -1 };
+        else if (isSolarMotherCategory) sortObj = { stockPriority: 1, solarPriority: 1, createdAt: -1, _id: -1 };
 
         const p = Math.max(1, Number(page));
         const l = Math.max(1, Number(limit));
         const skip = (p - 1) * l;
+
+        const stockPriorityStage = {
+          $addFields: {
+            stockPriority: {
+              $cond: [
+                { $gt: [{ $ifNull: ["$stock", 0] }, 0] },
+                0,
+                1
+              ]
+            }
+          }
+        };
 
         let items, total;
         if (isSolarMotherCategory) {
@@ -1185,6 +1197,7 @@ const db = {
 
           const facetResult = await Product.aggregate([
             { $match: filter },
+            stockPriorityStage,
             solarPriorityStage,
             {
               $facet: {
@@ -1198,15 +1211,30 @@ const db = {
                 ]
               }
             }
-          ]);
+          ]).allowDiskUse(true);
 
           items = facetResult[0]?.items || [];
           total = facetResult[0]?.totalCount[0]?.count || 0;
         } else {
-          [items, total] = await Promise.all([
-            Product.find(filter).sort(sortObj).skip(skip).limit(l).lean(),
-            Product.countDocuments(filter)
-          ]);
+          const facetResult = await Product.aggregate([
+            { $match: filter },
+            stockPriorityStage,
+            {
+              $facet: {
+                items: [
+                  { $sort: sortObj },
+                  { $skip: skip },
+                  { $limit: l }
+                ],
+                totalCount: [
+                  { $count: "count" }
+                ]
+              }
+            }
+          ]).allowDiskUse(true);
+
+          items = facetResult[0]?.items || [];
+          total = facetResult[0]?.totalCount[0]?.count || 0;
         }
 
         // Compute distinct brands for filter facet
@@ -1315,8 +1343,12 @@ const db = {
       return 7;
     };
 
+    const stockRank = (p) => ((p?.stock || 0) > 0 ? 0 : 1);
+
     if (isSolarMotherFallback) {
       list.sort((a, b) => {
+        const sDiff = stockRank(a) - stockRank(b);
+        if (sDiff !== 0) return sDiff;
         const pA = getSolarPriority(a);
         const pB = getSolarPriority(b);
         if (pA !== pB) return pA - pB;
@@ -1327,17 +1359,17 @@ const db = {
         return (new Date(b.createdAt || 0).getTime()) - (new Date(a.createdAt || 0).getTime()) || String(b.id).localeCompare(String(a.id));
       });
     } else if (sort === 'price-asc') {
-      list.sort((a, b) => a.price - b.price);
+      list.sort((a, b) => stockRank(a) - stockRank(b) || a.price - b.price);
     } else if (sort === 'price-desc') {
-      list.sort((a, b) => b.price - a.price);
+      list.sort((a, b) => stockRank(a) - stockRank(b) || b.price - a.price);
     } else if (sort === 'popular') {
-      list.sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0));
+      list.sort((a, b) => stockRank(a) - stockRank(b) || (b.reviewCount || 0) - (a.reviewCount || 0));
     } else if (sort === 'rating') {
-      list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+      list.sort((a, b) => stockRank(a) - stockRank(b) || (b.rating || 0) - (a.rating || 0));
     } else if (sort === 'newest') {
-      list.sort((a, b) => (new Date(b.createdAt || 0).getTime()) - (new Date(a.createdAt || 0).getTime()));
+      list.sort((a, b) => stockRank(a) - stockRank(b) || ((new Date(b.createdAt || 0).getTime()) - (new Date(a.createdAt || 0).getTime())));
     } else {
-      list.sort((a, b) => (b.id > a.id ? 1 : -1));
+      list.sort((a, b) => stockRank(a) - stockRank(b) || (b.id > a.id ? 1 : -1));
     }
 
     const total = list.length;
@@ -1381,15 +1413,20 @@ const db = {
         }).lean();
 
         if (product) {
-          let related = await Product.find({
-            category: product.category,
-            id: { $ne: product.id }
-          }).limit(4).lean();
+          let related = await Product.aggregate([
+            { $match: { category: product.category, id: { $ne: product.id } } },
+            { $addFields: { stockPriority: { $cond: [{ $gt: [{ $ifNull: ["$stock", 0] }, 0] }, 0, 1] } } },
+            { $sort: { stockPriority: 1, _id: -1 } },
+            { $limit: 4 }
+          ]);
 
           if (related.length < 4) {
-            const more = await Product.find({
-              id: { $ne: product.id, $nin: related.map(r => r.id) }
-            }).limit(4 - related.length).lean();
+            const more = await Product.aggregate([
+              { $match: { id: { $ne: product.id, $nin: related.map(r => r.id) } } },
+              { $addFields: { stockPriority: { $cond: [{ $gt: [{ $ifNull: ["$stock", 0] }, 0] }, 0, 1] } } },
+              { $sort: { stockPriority: 1, _id: -1 } },
+              { $limit: 4 - related.length }
+            ]);
             related = [...related, ...more];
           }
 
@@ -1409,13 +1446,17 @@ const db = {
     );
     if (!product) return null;
 
+    const byStockFirst = (a, b) => ((b?.stock || 0) > 0 ? 1 : 0) - ((a?.stock || 0) > 0 ? 1 : 0);
+
     let related = memoryStore.products
       .filter(p => p.category === product.category && p.id !== product.id)
+      .sort(byStockFirst)
       .slice(0, 4);
 
     if (related.length < 4) {
       const more = memoryStore.products
         .filter(p => p.id !== product.id && !related.some(r => r.id === p.id))
+        .sort(byStockFirst)
         .slice(0, 4 - related.length);
       related = [...related, ...more];
     }
@@ -1684,18 +1725,25 @@ const db = {
         ];
         const codeRegexes = patterns.map(p => new RegExp(`^${p.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&')}$`, 'i'));
 
-        const docs = await Product.find({
-          $or: [
-            { productCode: { $in: codeRegexes } },
-            { productCode: textRegex },
-            { id: { $in: codeRegexes } },
-            { id: textRegex },
-            { title: textRegex },
-            { brand: textRegex },
-            { category: textRegex },
-            { categoryName: textRegex }
-          ]
-        }).limit(8).lean();
+        const docs = await Product.aggregate([
+          {
+            $match: {
+              $or: [
+                { productCode: { $in: codeRegexes } },
+                { productCode: textRegex },
+                { id: { $in: codeRegexes } },
+                { id: textRegex },
+                { title: textRegex },
+                { brand: textRegex },
+                { category: textRegex },
+                { categoryName: textRegex }
+              ]
+            }
+          },
+          { $addFields: { stockPriority: { $cond: [{ $gt: [{ $ifNull: ["$stock", 0] }, 0] }, 0, 1] } } },
+          { $sort: { stockPriority: 1, _id: -1 } },
+          { $limit: 8 }
+        ]);
 
         return docs.map(p => ({
           id: p.id,
@@ -1721,6 +1769,7 @@ const db = {
         (p.brand && p.brand.toLowerCase().includes(tLower)) ||
         (p.category && p.category.toLowerCase().includes(tLower))
       )
+      .sort((a, b) => ((b?.stock || 0) > 0 ? 1 : 0) - ((a?.stock || 0) > 0 ? 1 : 0))
       .slice(0, 6)
       .map(p => ({
         id: p.id,
